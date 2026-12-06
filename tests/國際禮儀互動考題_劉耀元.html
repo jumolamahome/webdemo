@@ -25,6 +25,21 @@ header,main,.celebrate{display:none!important}
 .printtable .printans{font-weight:700;font-size:10.8pt;margin-bottom:1.5mm}
 .printtable .printsource{font-size:8pt;color:#444;margin-top:2mm}
 }
+
+.voicepanel{margin-bottom:17px;padding:13px 14px;border:1px solid #c9dedd;background:#f1f7f5;border-radius:12px}
+.voicehead{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:9px}
+.voicehead strong{color:var(--navy);font-size:15px}.voicehead small{font-size:12px;color:var(--muted);margin-left:auto}
+.voicebuttons{display:flex;flex-wrap:wrap;gap:7px;align-items:center}.voicebuttons button{font-size:13px;min-height:36px;padding:6px 10px}
+.voicebuttons .activevoice{background:#176e60;color:#fff;border-color:#176e60}
+.voicebuttons button:disabled{opacity:.55}
+.voicestatus{display:flex;align-items:flex-start;gap:8px;margin:9px 0 0;font-size:13px;color:#3d5963;min-height:1.4em}
+.voiceindicator{flex:none;width:9px;height:9px;border-radius:50%;background:#8a9da3;margin-top:6px}
+.voicestatus[data-state="speaking"] .voiceindicator{background:#377da4;animation:voicepulse 1.2s infinite}
+.voicestatus[data-state="listening"] .voiceindicator{background:#159963;animation:voicepulse .9s infinite}
+.voicestatus[data-state="error"] .voiceindicator{background:#b84146}
+.voicerate{font-size:12px;display:flex;align-items:center;gap:4px;color:#566878}
+.voicerate select{font-size:12px;min-height:35px;padding:4px 7px}
+@keyframes voicepulse{0%,100%{box-shadow:0 0 0 0 #15996333}50%{box-shadow:0 0 0 5px #15996320}}
 </style>
 </head>
 <body>
@@ -38,6 +53,19 @@ header,main,.celebrate{display:none!important}
 <button class="btn print" id="printBtn">🖨 一鍵列印全部題目與答案</button>
 </div>
 <div class="grid"><section class="panel" id="quiz" aria-label="互動題目">
+<div class="voicepanel" aria-label="語音練習">
+<div class="voicehead"><strong>🎙 語音練習模式</strong><small>念題 → 語音作答 → 講評</small></div>
+<div class="voicebuttons">
+<button class="btn" id="voiceMode" aria-pressed="false" type="button">語音模式：關</button>
+<button class="btn" id="readQuestion" type="button">🔊 念題</button>
+<button class="btn" id="micAnswer" type="button">🎤 語音回答</button>
+<button class="btn" id="readReview" type="button" disabled>🔊 重聽講評</button>
+<button class="btn" id="stopVoiceBtn" type="button">■ 停止</button>
+<label class="voicerate">語速 <select id="voiceRate" aria-label="朗讀語速"><option value="0.8">慢</option><option value="1" selected>正常</option><option value="1.2">快</option></select></label>
+</div>
+<div class="voicestatus" id="voiceStatus" role="status" aria-live="polite" data-state="idle"><span aria-hidden="true" class="voiceindicator"></span><span id="voiceMessage">開啟語音模式後，自動念題；聽完再說 A、B、C 或 D。</span></div>
+<p class="hint" style="margin-top:6px">語音辨識需允許麥克風，可能需要網路。請用英文念出選項字母，不用念完整答案。</p>
+</div>
 <div class="status"><span class="tag" id="topic"></span><span class="index" id="index"></span></div>
 <div class="track" role="progressbar" aria-label="作答進度" aria-valuemin="0" aria-valuemax="100"><div class="bar" id="progress"></div></div>
 <h2 class="question" id="question"></h2><div id="choices" class="choices" role="group" aria-label="選擇一個答案"></div>
@@ -67,15 +95,25 @@ function el(tag,text,cls){const e=document.createElement(tag);if(text!==undefine
 function selected(){return $('category').value==='all'?BANK.slice():BANK.filter(q=>q.cat===$('category').value)}
 function shuffled(a){a=a.slice();for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a}
 function start(list){active=list;pos=0;answers=new Map();finished=false;render()}
-function answer(i){if(finished)return;const q=active[pos];if(answers.has(q.id))return;answers.set(q.id,i);const ok=i===q.answer;sound(ok?'correct':'wrong');render();if(ok)confetti(12);else{$('quiz').classList.remove('flash');void $('quiz').offsetWidth;$('quiz').classList.add('flash')}}
-function render(){finished=false;$('quiz').classList.remove('hidden');$('result').classList.add('hidden');const q=active[pos],a=answers.get(q.id);$('topic').textContent=q.cat;$('index').textContent='第 '+(pos+1)+' / '+active.length+' 題';$('question').textContent=q.question;$('progress').style.width=answers.size/active.length*100+'%';$('progress').parentElement.setAttribute('aria-valuenow',Math.round(answers.size/active.length*100));$('choices').replaceChildren();
+function answer(i,viaVoice=false){
+if(finished||!Number.isInteger(i)||i<0||i>3)return;
+const q=active[pos];if(answers.has(q.id))return;
+stopVoice();answers.set(q.id,i);const ok=i===q.answer;
+sound(ok?'correct':'wrong');render(false);
+if(ok)confetti(12);else{$('quiz').classList.remove('flash');void $('quiz').offsetWidth;$('quiz').classList.add('flash')}
+if((voiceAuto||viaVoice)&&canSpeak){
+ const key=voiceEpoch;setVoiceStatus('speaking','準備朗讀講評…');
+ if(soundOn)voiceTimer=setTimeout(()=>{if(key===voiceEpoch)speakReview(q,i)},460);else speakReview(q,i);
+}else if(viaVoice)setVoiceStatus('idle','已收到選項 '+letters[i]+'；請查看畫面解析。');
+}
+function render(autoRead=true){stopVoice();finished=false;$('quiz').classList.remove('hidden');$('result').classList.add('hidden');const q=active[pos],a=answers.get(q.id);$('topic').textContent=q.cat;$('index').textContent='第 '+(pos+1)+' / '+active.length+' 題';$('question').textContent=q.question;$('progress').style.width=answers.size/active.length*100+'%';$('progress').parentElement.setAttribute('aria-valuenow',Math.round(answers.size/active.length*100));$('choices').replaceChildren();
 q.options.forEach((s,i)=>{const b=el('button',undefined,'choice');b.type='button';b.append(el('span',letters[i],'letter'),el('span',s));b.addEventListener('click',()=>answer(i));if(a!==undefined){b.disabled=true;if(i===q.answer)b.classList.add('correct');else if(i===a)b.classList.add('wrong');else b.classList.add('dim');if(i===q.answer)b.append(el('span','✓'))} $('choices').append(b)});
 const fb=$('feedback');fb.replaceChildren();fb.className='feedback'+(a===undefined?' hidden':a!==q.answer?' bad':'');if(a!==undefined){fb.append(el('strong',a===q.answer?'✓ 答對了！':'✗ 再記一次！'),el('p','正確答案：'+letters[q.answer]+'. '+q.options[q.answer]),el('p',q.explain),el('div','複習來源：'+source(q),'source'))}
-$('prev').disabled=pos===0;$('next').textContent=pos===active.length-1?'查看結果 →':'下一題 →';renderStats()}
+$('prev').disabled=pos===0;$('next').textContent=pos===active.length-1?'查看結果 →':'下一題 →';renderStats();updateVoiceControls();if(autoRead&&voiceAuto){if(a===undefined)readCurrentQuestion(true);else if(canSpeak)speakReview(q,a)}}
 function source(q){return q.page.startsWith('手寫')?'隨堂筆記 '+q.page.slice(2):'老師講義第 '+q.page+' 頁'}
 function renderStats(){let good=active.filter(q=>answers.get(q.id)===q.answer).length,bad=answers.size-good;$('right').textContent=good;$('wrong').textContent=bad;$('done').textContent=answers.size+'/'+active.length;$('rate').textContent=answers.size?Math.round(good/answers.size*100)+'%':'—';$('retry').disabled=!bad;$('nav').replaceChildren();active.forEach((q,i)=>{let b=el('button',i+1,'dot'+(i===pos&&!finished?' cur':'')+(answers.has(q.id)?answers.get(q.id)===q.answer?' ok':' no':''));b.type='button';b.title='第 '+(i+1)+' 題';b.addEventListener('click',()=>{pos=i;render()});$('nav').append(b)})}
 function move(n){if(finished){render();return}const p=pos+n;if(p<0)return;if(p>=active.length){showResult();return}pos=p;render()}
-function showResult(){finished=true;const good=active.filter(q=>answers.get(q.id)===q.answer).length,bad=answers.size-good,unanswered=active.length-answers.size;const r=$('result');r.replaceChildren();r.classList.remove('hidden');$('quiz').classList.add('hidden');r.append(el('span',unanswered?'練習中途總結':'練習完成','tag'),el('h2',unanswered?'目前的成績':'完成這一輪練習！'),el('div',Math.round(good/active.length*100)+' 分','score'),el('p','答對 '+good+' 題 · 答錯 '+bad+' 題 · 未作答 '+unanswered+' 題'));
+function showResult(){stopVoice();finished=true;const good=active.filter(q=>answers.get(q.id)===q.answer).length,bad=answers.size-good,unanswered=active.length-answers.size;const r=$('result');r.replaceChildren();r.classList.remove('hidden');$('quiz').classList.add('hidden');r.append(el('span',unanswered?'練習中途總結':'練習完成','tag'),el('h2',unanswered?'目前的成績':'完成這一輪練習！'),el('div',Math.round(good/active.length*100)+' 分','score'),el('p','答對 '+good+' 題 · 答錯 '+bad+' 題 · 未作答 '+unanswered+' 題'));
 const cg=el('div',undefined,'category-result');active.map(q=>q.cat).filter((x,i,a)=>a.indexOf(x)===i).forEach(c=>{let qs=active.filter(q=>q.cat===c),n=qs.filter(q=>answers.get(q.id)===q.answer).length;let line=el('div',undefined,'category-line');line.append(el('span',c),el('b',n+'/'+qs.length));let tr=el('div',undefined,'mini-track'),bar=el('div',undefined,'mini-bar');bar.style.width=n/qs.length*100+'%';tr.append(bar);cg.append(line,tr)});r.append(cg);
 const controls=el('div',undefined,'actions'),again=el('button','重新練習','btn primary'),back=el('button','返回題目','btn');again.onclick=()=>start(selected());back.onclick=render;controls.append(again,back);if(bad){const redo=el('button','重做錯題','btn');redo.onclick=retry;controls.append(redo)}r.append(controls);
 if(bad){r.append(el('h2','錯題速記'));active.filter(q=>answers.has(q.id)&&answers.get(q.id)!==q.answer).forEach(q=>{const item=el('div',undefined,'review-item');item.append(el('strong',q.question),el('p','正解：'+q.options[q.answer]),el('p',q.explain),el('div','複習來源：'+source(q),'source'));r.append(item)})}renderStats();if(!unanswered){sound('finish');confetti(30)}}
@@ -84,7 +122,129 @@ function retry(){let wrong=active.filter(q=>answers.has(q.id)&&answers.get(q.id)
 const melodies={correct:[[72,0,.10],[76,.10,.10],[79,.20,.18]],wrong:[[60,0,.13],[55,.14,.20]],finish:[[60,0,.11],[64,.11,.11],[67,.22,.11],[72,.33,.32]],toggle:[[69,0,.12]]};
 function sound(kind){if(!soundOn)return;try{ctx=ctx||new (window.AudioContext||window.webkitAudioContext)();const play=()=>{let now=ctx.currentTime+.025;for(const [note,at,dur] of melodies[kind]){let osc=ctx.createOscillator(),gain=ctx.createGain();osc.type='triangle';osc.frequency.value=440*Math.pow(2,(note-69)/12);gain.gain.setValueAtTime(.001,now+at);gain.gain.exponentialRampToValueAtTime(.13,now+at+.014);gain.gain.exponentialRampToValueAtTime(.001,now+at+dur);osc.connect(gain);gain.connect(ctx.destination);osc.start(now+at);osc.stop(now+at+dur+.02)}};if(ctx.state==='suspended')ctx.resume().then(play).catch(()=>{});else play()}catch(_){}}
 function confetti(n){if(matchMedia('(prefers-reduced-motion: reduce)').matches)return;const box=$('celebrate');box.replaceChildren();for(let i=0;i<n;i++){const s=el('span',undefined,'spark');s.style.left=(12+Math.random()*76)+'%';s.style.background=['#e5ad56','#63ab8f','#316d98','#d65e70'][i%4];s.style.setProperty('--dx',(Math.random()*160-80)+'px');s.style.setProperty('--r',(Math.random()*90)+'deg');s.style.animationDelay=(Math.random()*.15)+'s';box.append(s)}setTimeout(()=>box.replaceChildren(),1300)}
+// Web Speech API. Recognition is never active while text-to-speech is playing.
+const SpeechRecognitionCtor=window.SpeechRecognition||window.webkitSpeechRecognition;
+const canListen=typeof SpeechRecognitionCtor==='function';
+const canSpeak=!!(window.speechSynthesis&&window.SpeechSynthesisUtterance);
+let voiceAuto=false,voiceEpoch=0,voiceTimer=null,rec=null,micBlocked=false,speaking=false,listening=false;
+function setVoiceStatus(state,msg){
+ $('voiceStatus').setAttribute('data-state',state);$('voiceMessage').textContent=msg;
+}
+function updateVoiceControls(){
+ $('voiceMode').disabled=!canSpeak&&!canListen;
+ $('voiceMode').textContent='語音模式：'+(voiceAuto?'開':'關');
+ $('voiceMode').setAttribute('aria-pressed',String(voiceAuto));
+ if(voiceAuto)$('voiceMode').classList.add('activevoice');else $('voiceMode').classList.remove('activevoice');
+ const q=active[pos],answered=!!q&&answers.has(q.id);
+ $('readQuestion').disabled=!canSpeak||finished;
+ $('micAnswer').disabled=!canListen||finished||answered;
+ $('readReview').disabled=!canSpeak||finished||!answered;
+ $('stopVoiceBtn').disabled=!canSpeak&&!canListen;
+}
+function stopVoice(){
+ // Invalidate callbacks before cancelling to prevent the old utterance or recognizer from submitting.
+ voiceEpoch++;if(voiceTimer!==null){clearTimeout(voiceTimer);voiceTimer=null}
+ if(rec){const old=rec;rec=null;try{old.abort()}catch(_){}}
+ if(canSpeak){try{window.speechSynthesis.cancel()}catch(_){}}
+ speaking=false;listening=false;
+ setVoiceStatus('idle',voiceAuto?'語音模式已開啟。':'可點「念題」或「語音回答」，也可開啟自動模式。');
+}
+function getVoice(lang){
+ const voices=window.speechSynthesis.getVoices();
+ return voices.find(v=>v.lang.toLowerCase()===lang.toLowerCase()&&v.localService)
+ ||voices.find(v=>v.lang.toLowerCase()===lang.toLowerCase())
+ ||voices.find(v=>v.lang.toLowerCase().startsWith(lang.split('-')[0].toLowerCase())&&v.localService)
+ ||voices.find(v=>v.lang.toLowerCase().startsWith(lang.split('-')[0].toLowerCase()))||null;
+}
+function speakSegments(segments,label,after){
+ stopVoice();if(!canSpeak){setVoiceStatus('error','此瀏覽器不支援語音朗讀，請閱讀畫面。');if(after)after();return}
+ const token=voiceEpoch;const synth=window.speechSynthesis;let idx=0;
+ speaking=true;setVoiceStatus('speaking',label);
+ function next(){
+  if(token!==voiceEpoch)return;
+  if(idx>=segments.length){speaking=false;setVoiceStatus('idle','朗讀完畢。');if(after)after();return}
+  const seg=segments[idx++];if(!seg.text.trim()){next();return}
+  try{
+   const u=new window.SpeechSynthesisUtterance(seg.text);u.lang=seg.lang||'zh-TW';u.rate=Number($('voiceRate').value)||1;
+   const v=getVoice(u.lang);if(v)u.voice=v;
+   u.onend=next;u.onerror=()=>{if(token!==voiceEpoch)return;speaking=false;setVoiceStatus('error','語音朗讀未成功。請點「念題」重試，或直接閱讀畫面。')};
+   synth.speak(u);
+  }catch(_){if(token===voiceEpoch){speaking=false;setVoiceStatus('error','朗讀服務無法啟動，請使用畫面文字。')}}
+ }
+ next();
+}
+function textSegment(text){
+ // Whole English options are read with an English voice; Mandarin/mixed sentences stay zh-TW.
+ return {text,lang:/[\u3400-\u9fff]/.test(text)?'zh-TW':'en-US'};
+}
+function readCurrentQuestion(autoListen=false){
+ if(finished)return;const q=active[pos],id=q.id;
+ if(!canSpeak){if(autoListen&&canListen&&!answers.has(id))startListening(false);return}
+ const seg=[{text:'第 '+(pos+1)+' 題。',lang:'zh-TW'},textSegment(q.question)];
+ q.options.forEach((option,i)=>{seg.push({text:letters[i]+'.',lang:'en-US'},textSegment(option))});
+ if(autoListen&&canListen&&!micBlocked&&!answers.has(id))seg.push({text:'請說出答案字母。',lang:'zh-TW'});
+ speakSegments(seg,'正在朗讀題目及四個選項…',()=>{
+  if(autoListen&&voiceAuto&&canListen&&!micBlocked&&!finished&&active[pos].id===id&&!answers.has(id))startListening(false);
+  else setVoiceStatus('idle',answers.has(id)?'這題已作答，可點「重聽講評」。':!canListen?'朗讀完畢，此瀏覽器不支援麥克風辨識，請點選答案。':'朗讀完畢。請點選答案，或按「語音回答」。');
+ });
+}
+function speakReview(q,chosen){
+ const ok=chosen===q.answer;
+ speakSegments([
+ {text:ok?'答對了！':'答錯了，沒關係。',lang:'zh-TW'},
+ {text:'正確答案是',lang:'zh-TW'},
+ {text:letters[q.answer]+'.',lang:'en-US'},
+ textSegment(q.options[q.answer]),{text:'解析。',lang:'zh-TW'},textSegment(q.explain)
+ ],'正在朗讀正確答案與解析…',()=>setVoiceStatus('idle','講評完畢。可以前往下一題。'));
+}
+function parseSpokenLetter(transcript){
+ let s=String(transcript||'').toLowerCase().normalize('NFKC').replace(/[.,!?，。！？、;:]/g,'').trim();
+ // Only accept a single answer letter or a known, unambiguous homophone.
+ s=s.replace(/^(?:my answer is|the answer is|answer is|answer|option|choice|i choose|i pick|it's|it is|i say)\s+/,'').trim();
+ const dict={a:0,ay:0,eh:0,b:1,bee:1,be:1,c:2,sea:2,see:2,d:3,dee:3};
+ return Object.prototype.hasOwnProperty.call(dict,s)?dict[s]:null;
+}
+function startListening(manual=true){
+ if(finished||answers.has(active[pos].id))return;
+ if(!canListen){setVoiceStatus('error','此瀏覽器不支援語音辨識，仍可使用滑鼠、觸控或鍵盤作答。');return}
+ if(micBlocked&&!manual)return;
+ if(manual)micBlocked=false;
+ stopVoice();const token=voiceEpoch,id=active[pos].id;
+ try{
+  const r=new SpeechRecognitionCtor();rec=r;r.lang='en-US';r.continuous=false;r.interimResults=false;r.maxAlternatives=3;
+  const valid=()=>rec===r&&token===voiceEpoch&&!finished&&active[pos].id===id&&!answers.has(id);
+  let received=false;
+  r.onstart=()=>{if(valid()){listening=true;setVoiceStatus('listening','正在聆聽… 請清楚說 A、B、C 或 D。')}};
+  r.onresult=e=>{
+   if(!valid())return;const result=e.results[e.resultIndex||0];if(!result||result.isFinal===false)return;
+   const transcript=result[0]?.transcript||'';const index=parseSpokenLetter(transcript);received=true;
+   if(index===null){rec=null;listening=false;try{r.abort()}catch(_){}setVoiceStatus('error','辨識到「'+transcript+'」，未能確認選項。請按「語音回答」再說一次。');return}
+   rec=null;listening=false;try{r.abort()}catch(_){};answer(index,true);
+  };
+  r.onerror=e=>{
+   if(!valid())return;rec=null;listening=false;
+   if(['not-allowed','service-not-allowed','audio-capture'].includes(e.error))micBlocked=true;
+   const messages={'not-allowed':'麥克風權限未開啟。請允許權限後，再按「語音回答」。','service-not-allowed':'語音辨識服務未獲允許。請確認瀏覽器與網路。','audio-capture':'找不到可用的麥克風。請確認裝置。','network':'語音辨識服務連線失敗，請檢查網路後再試。','no-speech':'沒聽到答案，請按「語音回答」再試。','aborted':'語音辨識已停止。'};
+   setVoiceStatus('error',messages[e.error]||'語音辨識暫時無法使用，請點選答案或再次嘗試。');
+  };
+  r.onend=()=>{if(rec===r&&token===voiceEpoch){rec=null;listening=false;if(!received)setVoiceStatus('idle','未收到答案。按「語音回答」重試，或直接點選答案。')}};
+  setVoiceStatus('listening','正在啟動麥克風，請稍候…');r.start();
+ }catch(_){rec=null;listening=false;setVoiceStatus('error','無法啟動語音辨識。請確認麥克風權限與瀏覽器支援。')}
+}
 function makePrint(){const area=$('printArea');area.replaceChildren();const head=el('div',undefined,'printhead');head.append(el('h1','國際禮儀｜考題複習講義（共 '+BANK.length+' 題）'),el('p','詹文娟老師　2026/12/04　劉耀元　體 3B　B3217197'),el('p','使用方式：請用手或紙遮住右側「答案與速記解析」欄，先在左側作答，再移開核對。'));area.append(head);const table=el('table',undefined,'printtable'),cg=el('colgroup');cg.append(el('col'),el('col'));table.append(cg);const thead=el('thead'),trh=el('tr');trh.append(el('th','題目與選項（先作答）'),el('th','答案與速記解析（遮住此欄）'));thead.append(trh);table.append(thead);const tbody=el('tbody');BANK.forEach((q,i)=>{const tr=el('tr'),left=el('td'),right=el('td');left.append(el('div',(i+1)+'. 【'+q.cat+'】'+q.question,'printq'));q.options.forEach((o,j)=>left.append(el('div',letters[j]+'. '+o,'printopt')));right.append(el('div','答案：'+letters[q.answer]+' — '+q.options[q.answer],'printans'),el('div',q.explain),el('div',source(q),'printsource'));tr.append(left,right);tbody.append(tr)});table.append(tbody);area.append(table)}
-$('category').onchange=()=>start(selected());$('restart').onclick=()=>start(selected());$('shuffle').onclick=()=>start(shuffled(selected()));$('sound').onclick=()=>{soundOn=!soundOn;$('sound').textContent='♫ 音效：'+(soundOn?'開':'關');$('sound').setAttribute('aria-pressed',String(soundOn));if(soundOn)sound('toggle')};$('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);$('finish').onclick=showResult;$('retry').onclick=retry;$('printBtn').onclick=()=>{makePrint();window.print()};window.addEventListener('beforeprint',makePrint);document.addEventListener('keydown',e=>{if(['SELECT','INPUT','TEXTAREA'].includes(document.activeElement?.tagName))return;if(e.key==='ArrowRight'){e.preventDefault();move(1)}else if(e.key==='ArrowLeft'){e.preventDefault();move(-1)}else if(!finished&&/^[a-d1-4]$/i.test(e.key)){e.preventDefault();answer('1234'.includes(e.key)?Number(e.key)-1:e.key.toUpperCase().charCodeAt(0)-65)}});makePrint();render();
+$('voiceMode').onclick=()=>{
+ if(!canSpeak&&!canListen)return;
+ voiceAuto=!voiceAuto;micBlocked=false;stopVoice();updateVoiceControls();
+ if(voiceAuto){if(!finished&&answers.has(active[pos].id)&&canSpeak)speakReview(active[pos],answers.get(active[pos].id));else if(canSpeak)readCurrentQuestion(true);else if(canListen)startListening(true)}
+};
+$('readQuestion').onclick=()=>readCurrentQuestion(voiceAuto);
+$('micAnswer').onclick=()=>startListening(true);
+$('readReview').onclick=()=>{if(!finished&&answers.has(active[pos].id))speakReview(active[pos],answers.get(active[pos].id))};
+$('stopVoiceBtn').onclick=()=>{voiceAuto=false;stopVoice();updateVoiceControls()};
+document.addEventListener('visibilitychange',()=>{if(document.hidden){voiceAuto=false;stopVoice();updateVoiceControls()}});
+$('category').onchange=()=>start(selected());$('restart').onclick=()=>start(selected());$('shuffle').onclick=()=>start(shuffled(selected()));$('sound').onclick=()=>{soundOn=!soundOn;$('sound').textContent='♫ 音效：'+(soundOn?'開':'關');$('sound').setAttribute('aria-pressed',String(soundOn));if(soundOn)sound('toggle')};$('prev').onclick=()=>move(-1);$('next').onclick=()=>move(1);$('finish').onclick=showResult;$('retry').onclick=retry;$('printBtn').onclick=()=>{stopVoice();makePrint();window.print()};window.addEventListener('beforeprint',()=>{stopVoice();makePrint()});document.addEventListener('keydown',e=>{if(['SELECT','INPUT','TEXTAREA'].includes(document.activeElement?.tagName))return;if(e.key==='ArrowRight'){e.preventDefault();move(1)}else if(e.key==='ArrowLeft'){e.preventDefault();move(-1)}else if(!finished&&/^[a-d1-4]$/i.test(e.key)){e.preventDefault();answer('1234'.includes(e.key)?Number(e.key)-1:e.key.toUpperCase().charCodeAt(0)-65)}});makePrint();render();
+if(!canSpeak&&!canListen)setVoiceStatus('error','此瀏覽器不支援語音功能；仍可正常練習及列印。');
+else if(!canListen)setVoiceStatus('idle','可以朗讀題目，但此瀏覽器不支援語音辨識。建議使用最新版 Chrome 或 Edge。');
+else if(!canSpeak)setVoiceStatus('idle','可以語音回答，但此瀏覽器不支援朗讀。');
 </script>
 </body></html>
